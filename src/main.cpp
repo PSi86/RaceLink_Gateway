@@ -1122,6 +1122,34 @@ void handleCommand() {
         }
       } break;
 
+      case RaceLinkProto::OPC_SEAT_COLORS: {
+        // Part of the pilots' colour table (M2N broadcast, 3 B head + 3 B per
+        // colour). Forwarded transparently; the nodes check the content.
+        if (bodyLen > sizeof(RaceLinkProto::P_SeatColorsHead)
+            && bodyLen <= RaceLinkProto::MAX_P_SEAT_COLORS) {
+          RaceLinkProto::Header7* h = reinterpret_cast<RaceLinkProto::Header7*>(out);
+          RaceLinkProto::put3(h->sender, rl.myLast3);
+          RaceLinkProto::put3(h->receiver, recv3);
+          h->type = type_full;
+          memcpy(out + sizeof(RaceLinkProto::Header7), body, bodyLen);
+          n = (uint8_t)(sizeof(RaceLinkProto::Header7) + bodyLen);
+          try_schedule_or_nack(rl, out, n, type_full);
+          requestDebugRedraw(out, n);
+        }
+      } break;
+
+      case RaceLinkProto::OPC_TRACK_FX: {
+        // Soft overlay in a pilot's colour on a range of groups (M2N
+        // broadcast, 7 B body). Forwarded transparently.
+        if (bodyLen == sizeof(RaceLinkProto::P_TrackFx)) {
+          RaceLinkProto::P_TrackFx p{};
+          memcpy(&p, body, sizeof(p));
+          n = RaceLinkProto::build(out, rl.myLast3, recv3, type_full, p);
+          try_schedule_or_nack(rl, out, n, type_full);
+          requestDebugRedraw(out, n);
+        }
+      } break;
+
     }
     newSerialData = false;
     return;
