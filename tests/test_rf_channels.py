@@ -64,6 +64,22 @@ class ChannelTableTests(unittest.TestCase):
                 with self.subTest(region=region, channel=channel["id"]):
                     self.assertTrue(low <= channel["freq_hz"] <= high)
 
+    def test_every_eu_channel_fits_into_one_sub_band(self) -> None:
+        # Sub-bands a device without listen-before-talk may use for at least
+        # 1 % of the time (CEPT ERC 70-03 Annex 1). A channel that reaches
+        # into a neighbouring one, or into an alarm band, is not allowed.
+        sub_bands = (
+            (865_000_000, 868_000_000),
+            (868_000_000, 868_600_000),
+            (869_400_000, 869_650_000),
+            (869_700_000, 870_000_000),
+        )
+        for channel in _table()["regions"]["EU868"]:
+            half = channel["bw_khz_x10"] * 100 // 2
+            low, high = channel["freq_hz"] - half, channel["freq_hz"] + half
+            with self.subTest(channel=channel["id"], freq_hz=channel["freq_hz"]):
+                self.assertTrue(any(a <= low and high <= b for a, b in sub_bands))
+
     def test_channel_ids_are_unique_and_one_based(self) -> None:
         for region, channels in _table()["regions"].items():
             ids = [c["id"] for c in channels]
