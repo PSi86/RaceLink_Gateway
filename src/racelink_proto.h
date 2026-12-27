@@ -28,7 +28,7 @@ namespace RaceLinkProto {
 
 // -------------------- Versioning --------------------
 static const uint8_t PROTO_VER_MAJOR = 2;
-static const uint8_t PROTO_VER_MINOR = 0;
+static const uint8_t PROTO_VER_MINOR = 1;
 
 // -------------------- Direction/Type helpers --------------------
 static const uint8_t DIR_M2N = 0x00;  // Master -> Node
