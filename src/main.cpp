@@ -1150,6 +1150,27 @@ void handleCommand() {
         }
       } break;
 
+      case RaceLinkProto::OPC_FADE: {
+        // Dim groups to a share of their brightness (M2N broadcast, 5 B head +
+        // group list). Forwarded transparently; the gateway keeps nothing of it.
+        if (bodyLen >= sizeof(RaceLinkProto::P_FadeHead) && bodyLen <= RaceLinkProto::MAX_P_FADE) {
+          RaceLinkProto::Header7* h = reinterpret_cast<RaceLinkProto::Header7*>(out);
+          RaceLinkProto::put3(h->sender, rl.myLast3);
+          RaceLinkProto::put3(h->receiver, recv3);
+          h->type = type_full;
+          memcpy(out + sizeof(RaceLinkProto::Header7), body, bodyLen);
+          n = (uint8_t)(sizeof(RaceLinkProto::Header7) + bodyLen);
+          try_schedule_or_nack(rl, out, n, type_full);
+          requestDebugRedraw(out, n);
+        }
+      } break;
+
+      default:
+        // A type this firmware does not know. Say so: the host would otherwise
+        // wait for an outcome that never comes and could only guess why.
+        usb_send_tx_rejected(type_full, RaceLinkProto::TX_REJECT_UNKNOWN);
+        break;
+
     }
     newSerialData = false;
     return;

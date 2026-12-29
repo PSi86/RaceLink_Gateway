@@ -28,7 +28,7 @@ namespace RaceLinkProto {
 
 // -------------------- Versioning --------------------
 static const uint8_t PROTO_VER_MAJOR = 2;
-static const uint8_t PROTO_VER_MINOR = 1;
+static const uint8_t PROTO_VER_MINOR = 2;
 
 // -------------------- Direction/Type helpers --------------------
 static const uint8_t DIR_M2N = 0x00;  // Master -> Node
@@ -71,6 +71,7 @@ enum Opcode7 : uint8_t {
   OPC_GET_RF_CONFIG = 0x0E, // GET_RF_CONFIG (M2N unicast, 1B reserved body) -> reply: same opcode N2M, body=P_RfConfig (12B). Read-back of the node's currently persisted PHY config so the host can detect drift between expected (host repo) and on-device (NVS) settings; used by the Setup-Change-Assistant.
   OPC_SEAT_COLORS   = 0x0F, // SEAT_COLORS (M2N broadcast, 3 + 3*count B) -- part of the pilots' colour table, sent before a race. RAM only on the node. See P_SeatColorsHead.
   OPC_TRACK_FX      = 0x10, // TRACK_FX (M2N broadcast, 7B P_TrackFx) -- soft overlay in a pilot's colour on a range of groups, during a race. Ends by itself; the running effect is never touched. See racelink_track_fx.h.
+  OPC_FADE          = 0x11, // FADE (M2N broadcast, 5..22 B) -- dims whole groups to a share of their own brightness over a given time, and back. See P_FadeHead and racelink_fade.h.
   OPC_ACK           = 0x7E, // ACK (both directions, as response only)
   // Phase-D rename (2026-04-25): opcode values are invariant, only the
   // identifiers shifted: OPC_CONTROL -> OPC_PRESET (0x04), OPC_CONTROL_ADV
@@ -100,6 +101,10 @@ struct __attribute__((packed)) P_GetConfig   { uint8_t option;                  
 // the trigger bit is set. Autosync (whether gateway- or host-driven)
 // emits the 4B form so it cannot accidentally fire armed effects ahead of
 // a deliberate sync. RULES[].req_len must be 0 (variable) for OPC_SYNC.
+// ``brightness`` is ignored since protocol 2.2. Until then a node took it over
+// if its last colour message had no brightness of its own, so a scene's trigger
+// (which carries 0) could switch it dark. Fades have their own message now, see
+// OPC_FADE. The byte stays for nodes with older firmware.
 struct __attribute__((packed)) P_Sync        { uint8_t ts24_0; uint8_t ts24_1; uint8_t ts24_2; uint8_t brightness; uint8_t flags; }; // 5B (4B legacy w/o flags) // 24-bit timestamp LSB first + bri + flags
 // SYNC flags. Trigger bit gates pending arm-on-sync materialisation; bit 1
 // reserved for a future HAS_GROUP_MASK extension carrying selective fire.
@@ -187,6 +192,30 @@ struct __attribute__((packed)) P_TrackFx {
 enum TrackFxStyle : uint8_t {
   TRACK_FX_TINT = 0,  // mix the seat colour into the running effect: fade in, hold, fade out
 };
+// OPC_FADE (Master -> Node, RESP_NONE) -- variable-length body: this 5-byte
+// head, then 0..FADE_MAX_GROUPS group ids of one byte each. The node dims its
+// output; the brightness it is set to never changes, so a fade to 0 and back
+// brings every group to its own brightness again.
+//   mode:       FadeMode, what the list of group ids means. Nodes ignore modes
+//               they do not know.
+//   id:         running number. The host sends every fade several times in a
+//               row; a node acts on the first one it hears. Later ones carry
+//               the time that is left.
+//   level:      target, 0 (dark) .. 255 (undimmed)
+//   durationMs: time to get there from wherever the node is now, little-endian
+// What ends the dimming is up to the node, see racelink_fade.h.
+struct __attribute__((packed)) P_FadeHead {
+  uint8_t  mode;
+  uint8_t  id;
+  uint8_t  level;
+  uint16_t durationMs;
+}; // 5B
+enum FadeMode : uint8_t {
+  FADE_ONLY   = 0,  // only the groups in the list; an empty list is malformed
+  FADE_EXCEPT = 1,  // all groups except those in the list; empty = everyone
+};
+static const uint8_t MAX_P_FADE      = BODY_MAX;
+static const uint8_t FADE_MAX_GROUPS = 17;  // MAX_P_FADE minus the head
 // OPC_OFFSET (Master -> Node, RESP_NONE) — variable-length 2..7 B body.
 // First two bytes are always present:
 //   Byte 0: groupId (0..254 = filter; 255 = broadcast to all groups)
@@ -418,6 +447,8 @@ static_assert(sizeof(P_GetRfConfig) <= BODY_MAX, "P_GetRfConfig too large");
 static_assert(sizeof(P_SeatColorsHead) + 3 * SEAT_COLORS_PER_PACKET == MAX_P_SEAT_COLORS,
               "MAX_P_SEAT_COLORS must hold the head and all colours of a packet");
 static_assert(sizeof(P_TrackFx) == 7, "P_TrackFx must be exactly 7 bytes (wire contract)");
+static_assert(sizeof(P_FadeHead) + FADE_MAX_GROUPS == MAX_P_FADE,
+              "MAX_P_FADE must hold the head and a full list of groups");
 static_assert(sizeof(P_IdentifyReply) <= BODY_MAX, "P_IdentifyReply too large");
 static_assert(sizeof(P_StatusReply) <= BODY_MAX, "P_StatusReply too large");
 static_assert(sizeof(P_Ack) <= BODY_MAX, "P_Ack too large");
@@ -485,6 +516,9 @@ static constexpr PacketRule RULES[] = {
   { OPC_SEAT_COLORS, DIR_M2N, RESP_NONE,    0,           0 /*variable*/,      0,                     "SEAT_COLORS" },
   // OPC_TRACK_FX: soft overlay on a range of groups (M2N broadcast, 7B) -> no response.
   { OPC_TRACK_FX,    DIR_M2N, RESP_NONE,    0,           SZ<P_TrackFx>(),     0,                     "TRACK_FX" },
+  // OPC_FADE: dim groups to a share of their brightness (M2N broadcast, variable 5..22B) -> no response.
+  // req_len = 0 signals variable length; the receiver checks mode and list.
+  { OPC_FADE,        DIR_M2N, RESP_NONE,    0,           0 /*variable*/,      0,                     "FADE" },
 };
 
 // Lookup by 7-bit opcode
