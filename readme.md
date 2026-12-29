@@ -37,7 +37,13 @@ sharing an identical radio / OLED-I2C / Vext / button pin map:
 * `WirelessStickV3-ESP32S3` — Heltec Wireless Stick V3, 0.49" 64×32 OLED
 * `HeltecWiFiLoRa32V4-ESP32S3` — Heltec WiFi LoRa 32 V4 (V4.3), 0.96" 128×64 OLED
 
-The only per-board difference is the OLED panel geometry, selected at
+The V4 has an amplifier between radio chip and antenna. Its firmware switches
+it on and lets the radio chip send that much less, so the transmit power that is
+set is the power at the antenna on both boards (`src/heltec_v4_fem.h`). Do not
+use the V3 build on a V4: the amplifier stays off, and nodes hear the gateway
+only from nearby.
+
+The other per-board difference is the OLED panel geometry, selected at
 compile time via the `OLED_GEOMETRY_64X32` / `OLED_GEOMETRY_128X64`
 build flag (see [`platformio.ini`](platformio.ini)); `src/main.cpp`
 switches the U8g2 constructor and status/debug layout accordingly.

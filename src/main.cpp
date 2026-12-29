@@ -9,6 +9,7 @@
 #include "racelink_proto.h"
 #include "racelink_transport_core.h"
 #include "rf_config_nvs.h"
+#include "heltec_v4_fem.h"
 
 static RaceLinkTransport::Core rl{};
 static RaceLinkTransport::Callbacks cb{};
@@ -177,6 +178,10 @@ static inline void emit_state_report() {
 // transport_init(). Updated in place by the GW_CMD_SET_RF_CONFIG handler
 // so a subsequent GW_CMD_GET_RF_CONFIG read-back reflects reality.
 static RaceLinkProto::P_RfConfig g_activeRfConfig{};
+
+// The amplifier behind the radio, on the Heltec V4 only. tx_power_dbm is the
+// power at the antenna, the radio chip gets less (phyFromRfConfig).
+static HeltecV4Fem::Chip g_fem = HeltecV4Fem::Chip::None;
 
 // Compile-time defaults expressed in the wire-format P_RfConfig layout.
 // Used as the first-boot seed (so a fresh device persists a valid slot
@@ -843,6 +848,9 @@ void handleCommand() {
     memcpy(&newCfg, &receivedBytes[3], sizeof(newCfg));
 
     auto reason = RfConfigNvs::validate(newCfg);
+    if (reason == RaceLinkProto::RF_CHANGE_OK && !HeltecV4Fem::reachable(g_fem, newCfg.tx_power_dbm)) {
+      reason = RaceLinkProto::RF_CHANGE_REJECTED_RANGE;
+    }
     if (reason != RaceLinkProto::RF_CHANGE_OK) {
       usb_send_rf_changed(reason, g_activeRfConfig);
       newSerialData = false;
@@ -1211,13 +1219,16 @@ static inline RaceLinkTransport::PhyCfg phyFromRfConfig(const RaceLinkProto::P_R
   phy.syncWord  = c.sync_word;
   phy.preamble  = c.preamble;
   phy.crcOn     = true;
-  phy.txPowerDbm   = c.tx_power_dbm;
+  phy.txPowerDbm   = HeltecV4Fem::radioPowerDbm(g_fem, c.tx_power_dbm);
   phy.dio2RfSwitch = 1;
   phy.rxBoost      = -1;
   return phy;
 }
 
 void transport_init() {
+#ifdef RACELINK_FEM_HELTEC_V4
+  g_fem = HeltecV4Fem::begin();
+#endif
   SPI.begin(RACELINK_SCK, RACELINK_MISO, RACELINK_MOSI, RACELINK_CS);
 
   RaceLinkTransport::PhyCfg phy = phyFromRfConfig(g_activeRfConfig);
