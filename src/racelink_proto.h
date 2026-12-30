@@ -27,8 +27,17 @@ enum RL_Dev_Type : uint8_t {
 namespace RaceLinkProto {
 
 // -------------------- Versioning --------------------
-static const uint8_t PROTO_VER_MAJOR = 2;
-static const uint8_t PROTO_VER_MINOR = 2;
+// The protocol has no version of its own. Host, gateway and nodes fit together
+// if the first two numbers of their release versions are the same. A node
+// reports them in P_IdentifyReply.fw, the gateway in EV_STATE_REPORT.
+static const uint8_t RELEASE_MINOR_BITS = 5;
+
+// The first two numbers of a release in one byte: 0..7 and 0..31. Nodes before
+// 1.0.0 send 2; every release from 1.0 on has 32 or more.
+constexpr uint8_t release_byte(uint8_t first, uint8_t second) {
+  return (uint8_t)((first << RELEASE_MINOR_BITS) | second);
+}
+static_assert(release_byte(1, 2) == 34, "the host reads it like this");
 
 // -------------------- Direction/Type helpers --------------------
 static const uint8_t DIR_M2N = 0x00;  // Master -> Node
@@ -291,7 +300,9 @@ static const uint8_t EV_STATE_CHANGED = 0xF1;  // body: [state_byte, [metadata..
 // 0xF2 retired (was EV_RX_WINDOW_CLOSED); subsumed by EV_STATE_CHANGED(IDLE).
 static const uint8_t EV_TX_DONE       = 0xF3;  // body: 1 byte (last_len; legacy)
 static const uint8_t EV_TX_REJECTED   = 0xF4;  // body: [type_full, reason_byte]
-static const uint8_t EV_STATE_REPORT  = 0xF5;  // body: [state_byte, [metadata...]]
+// EV_STATE_REPORT body: [state_byte, min_ms (u16 LE, 0 unless RX_WINDOW), version (3 B)].
+// Gateways before 1.0.0 send it like EV_STATE_CHANGED, without the version.
+static const uint8_t EV_STATE_REPORT  = 0xF5;
 // EV_RF_CHANGED (0xF6) -- gateway emits after a GW_CMD_SET_RF_CONFIG /
 // GW_CMD_GET_RF_CONFIG attempt. Body: [reason (1B), P_RfConfig (12B)].
 // On success the embedded P_RfConfig reflects the newly active (and
@@ -422,8 +433,7 @@ static const uint8_t MAX_P_CONTROL = 21;
 static_assert(MAX_P_CONTROL <= BODY_MAX, "MAX_P_CONTROL exceeds BODY_MAX");
 
 // Node -> Master
-//struct __attribute__((packed)) P_IdentifyReply { uint8_t proto_ver_major; uint8_t proto_ver_minor; uint8_t caps; uint8_t groupId; uint8_t mac6[6]; }; // 10B
-struct __attribute__((packed)) P_IdentifyReply { uint8_t fw; uint8_t caps; uint8_t groupId; uint8_t mac6[6]; }; // 10B // fw, caps, groupId, mac6[6] // 9B
+struct __attribute__((packed)) P_IdentifyReply { uint8_t fw; uint8_t caps; uint8_t groupId; uint8_t mac6[6]; }; // 9B; fw = release_byte()
 //struct __attribute__((packed)) P_StatusReply   { uint8_t fw_major; uint8_t fw_minor; uint8_t fw_patch; uint16_t vbat_mV; int8_t rssi; int8_t snr; };   // 7B
 // effectId carries the active WLED segment mode index (renamed from presetId
 // 2026-04-25 — wire format unchanged, semantics shift). A future OPC_STATUS_EXT

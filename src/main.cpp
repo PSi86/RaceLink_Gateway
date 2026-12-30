@@ -7,6 +7,7 @@
 
 #include <Arduino.h>
 #include "racelink_proto.h"
+#include "racelink_version.h"
 #include "racelink_transport_core.h"
 #include "rf_config_nvs.h"
 #include "heltec_v4_fem.h"
@@ -167,10 +168,12 @@ static inline void setGatewayState(uint8_t state_byte, uint16_t meta_u16 = 0, bo
 
 static inline void emit_state_report() {
   // Reply to GW_CMD_STATE_REQUEST. Always emit even if state hasn't changed —
-  // this is a query-response, not a transition notification. RX_WINDOW carries
-  // its min_ms metadata; everything else is a 1-byte body.
-  bool has_meta = (gw_currentState == RaceLinkProto::GW_STATE_RX_WINDOW);
-  emit_state_event(RaceLinkProto::EV_STATE_REPORT, gw_currentState, gw_currentMetaU16, has_meta);
+  // this is a query-response, not a transition notification. The host asks after
+  // every connect, so it also learns the version here, see EV_STATE_REPORT.
+  const uint16_t min_ms = (gw_currentState == RaceLinkProto::GW_STATE_RX_WINDOW) ? gw_currentMetaU16 : 0;
+  const uint8_t d[6] = { gw_currentState, (uint8_t)(min_ms & 0xFF), (uint8_t)(min_ms >> 8),
+                         RACELINK_VERSION_MAJOR, RACELINK_VERSION_MINOR, RACELINK_VERSION_PATCH };
+  usb_send_event_buf(RaceLinkProto::EV_STATE_REPORT, d, sizeof(d));
 }
 
 // Currently active LoRa PHY configuration. Initialised in setup() from
