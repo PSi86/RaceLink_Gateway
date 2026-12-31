@@ -646,7 +646,6 @@ enum class SyncState : uint8_t {
 
 static SyncState syncState = SyncState::AUTO_ALLOWED;
 static uint32_t      lastSyncQueuedMs = 0;   // when a sync was successfully queued (auto or host)
-static uint8_t       hostSyncBri = 128;      // brightness of last host-triggered (pending) sync
 // Captured SYNC_FLAG_* byte from the host's deliberate sync. The receive
 // handler stashes it here so a HOST_SYNC_RETRY re-emission still carries the
 // trigger bit; autosync paths leave it 0 (clock-tick only). Preserves the
@@ -685,36 +684,31 @@ static bool rl_queueTxNoCad(RaceLinkTransport::Core& rl, const uint8_t* buf, uin
 // and materialises pending arm-on-sync state); autosync passes 0 so its
 // pulse is clock-tick only and cannot fire armed effects.
 //
-// Wire-format split: emit the legacy 4-byte body (no flags byte) when
-// flags == 0, 5-byte body when a flag is set. Old node firmware has
-// ``req_len = SZ<P_Sync>() = 4`` (strict) and rejects any body that
-// isn't exactly 4 bytes — so autosync MUST stay 4-byte to keep
-// pre-trigger-flag fleets in sync. New firmware has ``req_len = 0``
-// (variable) and accepts both 4 and 5 byte forms. RaceLinkProto::build
-// writes the struct linearly (Header7 + ts24_0..2 + brightness +
-// flags), so truncating by one byte cleanly drops only the trailing
-// ``flags`` field — same legacy bytes pre-update host emit.
-static bool sendSync(RaceLinkTransport::Core& rl, uint8_t brightness, uint8_t flags) {
+// The time is the complete 32-bit clock of this gateway: SYNC_FLAG_TURNS says
+// that the byte behind the 24 bits counts how often they have started again.
+// Every node then has the same time, no matter when it was switched on. The
+// flag and the count are always those of this gateway, whatever the host sent.
+//
+// RACELINK_CLOCK_START_MS: where the clock starts, for tests on the bench that
+// would otherwise have to wait 4 h 39 min for the 24 bits to start again.
+#ifndef RACELINK_CLOCK_START_MS
+  #define RACELINK_CLOCK_START_MS 0UL
+#endif
+static bool sendSync(RaceLinkTransport::Core& rl, uint8_t flags) {
   static const uint8_t BCAST3[3] = {0xFF, 0xFF, 0xFF};
 
-  const uint32_t t = millis();
+  const uint32_t t = (uint32_t)(millis() + RACELINK_CLOCK_START_MS);
 
   RaceLinkProto::P_Sync p{};
   p.ts24_0 = (uint8_t)(t);
   p.ts24_1 = (uint8_t)(t >> 8);
   p.ts24_2 = (uint8_t)(t >> 16);
-  p.brightness = brightness;
-  p.flags = flags;
+  p.turns  = (uint8_t)(t >> 24);
+  p.flags  = flags | RaceLinkProto::SYNC_FLAG_TURNS;
 
   uint8_t out[sizeof(RaceLinkProto::Header7) + sizeof(RaceLinkProto::P_Sync)];
   const uint8_t type_full = RaceLinkProto::make_type(RaceLinkProto::DIR_M2N, RaceLinkProto::OPC_SYNC);
-  uint8_t n = RaceLinkProto::build(out, rl.myLast3, BCAST3, type_full, p);
-  if (flags == 0) {
-    // Drop the trailing flags byte → 4-byte legacy body. Compatible
-    // with both old (req_len=4 strict) and new (req_len=0 variable)
-    // node firmware.
-    n -= 1;
-  }
+  const uint8_t n = RaceLinkProto::build(out, rl.myLast3, BCAST3, type_full, p);
 
   // no CAD/LBT, no jitter; emits NACK on rejection for host-side correlation
   return rl_queueTxNoCad(rl, out, n, type_full);
@@ -756,7 +750,7 @@ static void sync_service(RaceLinkTransport::Core& rl) {
   // nodes after a TX-busy retry.
   if (syncState == SyncState::HOST_SYNC_RETRY) {
     if (!rl.txPending) {
-      if (sendSync(rl, hostSyncBri, hostSyncFlags)) {
+      if (sendSync(rl, hostSyncFlags)) {
         lastSyncQueuedMs = now;
         syncState = SyncState::AUTO_ALLOWED;
       }
@@ -779,7 +773,7 @@ static void sync_service(RaceLinkTransport::Core& rl) {
   if (!idleForAutoSync(rl)) return;
   if (lastSyncQueuedMs != 0 && (uint32_t)(now - lastSyncQueuedMs) < 30000UL) return;
 
-  if (sendSync(rl, hostSyncBri, /*flags=*/0)) {
+  if (sendSync(rl, /*flags=*/0)) {
     lastSyncQueuedMs = now;
   }
 }
@@ -951,9 +945,6 @@ void handleCommand() {
           RaceLinkProto::P_Preset p{};
           memcpy(&p, body, sizeof(p));
 
-          // remember brightness for auto-sync (host may choose to ignore it on the nodes)
-          hostSyncBri = p.brightness;
-
           n = RaceLinkProto::build(out, rl.myLast3, recv3, type_full, p);
           bool ok = try_schedule_or_nack(rl, out, n, type_full);
           requestDebugRedraw(out, n);
@@ -1033,12 +1024,11 @@ void handleCommand() {
         // materialisation device-side; we capture and pass it through so the
         // node sees the host's intent end-to-end.
         if (bodyLen >= 4 && bodyLen <= sizeof(RaceLinkProto::P_Sync)) {
-          // brightness to use for this (possibly retried) host-triggered sync
-          hostSyncBri = body[3];
+          // The time in the body is the host's; the nodes get the one of this gateway.
           hostSyncFlags = (bodyLen >= 5) ? body[4] : 0;
 
           // Try to queue immediately (no CAD/LBT). If TX is busy, retry ASAP in sync_service().
-          if (sendSync(rl, hostSyncBri, hostSyncFlags)) {
+          if (sendSync(rl, hostSyncFlags)) {
             lastSyncQueuedMs = millis();
             syncState = SyncState::AUTO_ALLOWED;   // host sync done -> auto sync allowed again (30s gate applies)
           } else {

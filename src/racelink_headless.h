@@ -47,8 +47,8 @@ static const uint32_t HEADLESS_PROBE_JITTER_MAX_MS = 2000;
 static const uint32_t HEADLESS_PROBE_RETRY_OFFSET_MS = 600;
 
 // Keepalive cadence — every HEADLESS_SYNC_KEEPALIVE_MS the headless master
-// broadcasts an OPC_SYNC (4B autosync form) carrying its local millis()
-// timestamp. This (a) keeps slaves' masterContactedRecently() true so the
+// broadcasts an OPC_SYNC (clock only, fires nothing) carrying its local
+// millis() with SYNC_FLAG_TURNS. This (a) keeps slaves' masterContactedRecently() true so the
 // local color-cycle button stays gated, and (b) anchors slaves'
 // strip.timebase against the master clock so cyclic effects (Breathe etc.)
 // stay phase-stable across the fleet. Mirrors Gateway autosync semantics.

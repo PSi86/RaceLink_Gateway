@@ -106,21 +106,26 @@ struct __attribute__((packed)) P_Config      { uint8_t option; uint8_t data0; ui
 // options (0x02 ClearMaster, 0x0F ClearAll, 0x81 Reboot, etc.) produce
 // no reply; the host treats that as a timeout.
 struct __attribute__((packed)) P_GetConfig   { uint8_t option;                       }; // 1B
-// OPC_SYNC body. Wire length is 4B (legacy clock-tick form) or 5B
-// (flag-bearing form). The 5th byte is `flags`; bit 0 =
-// SYNC_FLAG_TRIGGER_ARMED. The device adjusts its timebase on every SYNC
-// regardless of length; pending arm-on-sync state materialises ONLY when
-// the trigger bit is set. Autosync (whether gateway- or host-driven)
-// emits the 4B form so it cannot accidentally fire armed effects ahead of
-// a deliberate sync. RULES[].req_len must be 0 (variable) for OPC_SYNC.
-// ``brightness`` is ignored since protocol 2.2. Until then a node took it over
-// if its last colour message had no brightness of its own, so a scene's trigger
-// (which carries 0) could switch it dark. Fades have their own message now, see
-// OPC_FADE. The byte stays for nodes with older firmware.
-struct __attribute__((packed)) P_Sync        { uint8_t ts24_0; uint8_t ts24_1; uint8_t ts24_2; uint8_t brightness; uint8_t flags; }; // 5B (4B legacy w/o flags) // 24-bit timestamp LSB first + bri + flags
-// SYNC flags. Trigger bit gates pending arm-on-sync materialisation; bit 1
-// reserved for a future HAS_GROUP_MASK extension carrying selective fire.
+// OPC_SYNC body: the clock of the master in ms, and flags. The device adjusts
+// its timebase on every SYNC; pending arm-on-sync state materialises ONLY when
+// SYNC_FLAG_TRIGGER_ARMED is set, so that the periodic SYNC cannot fire armed
+// effects ahead of a deliberate one.
+//
+// ts24 starts again every 4 h 39 min 37 s. With SYNC_FLAG_TURNS the next byte
+// says how often it has done so: ts24 and ``turns`` together are the complete
+// 32-bit clock. Whoever sends the time sets the flag (gateway, headless master,
+// the host for Ethernet networks); a gateway ignores it when it comes from the
+// host, because it sends its own time.
+// Without the flag that byte means nothing. It was a brightness until 1.0, and
+// older devices send one there. A node of 1.0 ignores both flag and byte.
+//
+// Up to 1.0 the periodic SYNC had 4 bytes, without ``flags``. Nodes still take
+// that form, so RULES[].req_len must be 0 (variable) for OPC_SYNC. A longer body
+// than this one is dropped by every node released so far.
+struct __attribute__((packed)) P_Sync        { uint8_t ts24_0; uint8_t ts24_1; uint8_t ts24_2; uint8_t turns; uint8_t flags; }; // 5B (4B up to 1.0, w/o flags) // 32-bit clock LSB first + flags
+// Bit 1 is reserved for a future HAS_GROUP_MASK extension (selective fire).
 static const uint8_t SYNC_FLAG_TRIGGER_ARMED = 0x01;
+static const uint8_t SYNC_FLAG_TURNS         = 0x04;  // ``turns`` is valid
 struct __attribute__((packed)) P_Stream      { uint8_t ctrl; uint8_t data[8];         }; // 9B
 // OPC_HEADLESS body — symbolic Headless-catalog id + broadcast brightness.
 // The receiver looks ``sceneId`` up in its compile-time Headless catalog
@@ -500,7 +505,7 @@ static constexpr PacketRule RULES[] = {
   { OPC_CONFIG,     DIR_M2N, RESP_ACK,      OPC_ACK,     SZ<P_Config>(),      SZ<P_Ack>(),           "CONFIG" },
   // OPC_SYNC: SYNC (M2N, variable 4..5B) -> no response.
   // req_len = 0 signals variable length; legacy 4B form has no flags byte
-  // (clock-tick only), 5B form carries SYNC_FLAG_* in the trailing byte.
+  // (clock-tick only, up to 1.0), 5B form carries SYNC_FLAG_* in the trailing byte.
   { OPC_SYNC,       DIR_M2N, RESP_NONE,     0,           0 /*variable*/,      0,                     "SYNC" },
   // OPC_OFFSET: variable-length offset config (M2N, 2..7B) -> no response.
   // req_len = 0 signals variable length; receiver decodes mode-specific
