@@ -12,13 +12,16 @@
 // NOTE: All multi-byte fields are little-endian.
 
 // Device Type Lookup (unused, only for reference)
+// One number is one firmware: the host picks the update of a node by it. A number
+// is never used again for something else. Names for people: device_types.py of the host.
 enum RL_Dev_Type : uint8_t {
   GATEWAY_REV1 = 1,
   NODE_WLED_REV1 = 10,
   NODE_WLED_REV3 = 11,
   NODE_WLED_REV4 = 12,
-  NODE_WLED_REV5 = 13,             // ESP32-S3 + W5500 Ethernet (SPI)
+  NODE_WLED_ETH_WAVESHARE = 13,    // Waveshare ESP32-S3-ETH (W5500 over SPI). Was NODE_WLED_REV5
   NODE_WLED_ETH_GLEDOPTO = 14,     // GLEDOPTO GL-C-616WL: classic ESP32 + internal EMAC
+  NODE_WLED_REV5_LORA = 15,        // Own board rev 5: ESP32-S3 + SX1262. No firmware yet
   NODE_WLED_STARTBLOCK_REV3 = 50,
   NODE_WLED_STARTBLOCK_HWP  = 51   // Heltec Wireless Paper Startblock
   // Add more device types as needed
