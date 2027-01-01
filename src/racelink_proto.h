@@ -237,37 +237,25 @@ static const uint8_t FADE_MAX_GROUPS = 17;  // MAX_P_FADE minus the head
 // First two bytes are always present:
 //   Byte 0: groupId (0..254 = filter; 255 = broadcast to all groups)
 //   Byte 1: mode    (OffsetMode enum below)
-// The remaining bytes depend on mode (see OffsetMode comments). The receiver
-// stores the parsed config in pending_change; it materialises into active
-// at the next accepted OPC_CONTROL/OPC_PRESET (immediate-apply path) or at
-// the OPC_SYNC that fires the queued effect (arm-on-sync path).
+// The remaining bytes depend on mode (see OffsetMode comments).
 //
-// Receivers compute their per-device offset_ms by evaluating the stored
-// formula against their own current.groupId at the moment a CONTROL arms
-// with OFFSET_MODE flag set. The per-device snapshot is then used by the
-// SYNC handler's deferred-apply path. A subsequent OPC_OFFSET cannot
-// retroactively shift an already-armed effect.
+// The receiver has ONE setting for its offset. Only this message changes it,
+// and the new one counts from that moment. Nothing visible changes with it.
+//   * Every OPC_CONTROL / OPC_PRESET takes its offset from the setting when it
+//     arrives (formula evaluated with current.groupId) and keeps it, whether it
+//     is shown at once or waits for a SYNC (ARM_ON_SYNC). A later OPC_OFFSET
+//     does not shift what is armed or running. So colours with different
+//     offsets, or with none, can lie ready on different nodes and start with
+//     one OPC_SYNC.
+//   * Without the flag OFFSET_MODE it is always taken, and has no offset. The
+//     setting stays.
+//   * With the flag it is taken only by a receiver that has a setting other
+//     than NONE. One broadcast reaches exactly the nodes of an offset group.
+//   * A restart and a change of the group clear the setting.
 //
-// Acceptance gate (strict symmetric, 2026-04-30):
-//   The packet's OFFSET_MODE flag MUST match the receiver's effective
-//   offset state. Both directions strict:
-//     * F=1 + E=1 -> ACCEPT (use stored offset)
-//     * F=0 + E=0 -> ACCEPT (normal immediate apply)
-//     * F=1 + E=0 -> DROP   (use-offset request without configured offset)
-//     * F=0 + E=1 -> DROP   (the device "stays in offset mode" until
-//                            OPC_OFFSET(NONE) + materialisation transitions
-//                            it out)
-//   State transitions between "in offset mode" and "not in offset mode"
-//   happen ONLY via OPC_OFFSET. CONTROL/PRESET packets dispatch effects
-//   within the current state; they never transition the device's offset
-//   configuration. The strict gate also gives Strategy A its broadcast
-//   targeting: a single OPC_CONTROL with F=1 lands on exactly the
-//   offset-configured devices.
-// To leave offset mode the operator sends OPC_OFFSET(NONE) (sets
-// pending=NONE so subsequent F=0 packets accept) followed by a
-// materialisation event (OPC_PRESET, or ARM_ON_SYNC OPC_CONTROL with
-// F=0 followed by OPC_SYNC). The scene_runner's ``offset_group(mode=none)``
-// container performs both steps in one operator action.
+// Firmware before 1.1.0 kept a second, pending setting, which an OPC_CONTROL
+// without ARM_ON_SYNC did not carry over, and dropped everything without the
+// flag while it had a setting. For such nodes end with OFFSET_MODE_NONE.
 //
 // Variable length is signalled by req_len=0 in the rules table (same as
 // OPC_CONTROL); body bounds are enforced in the receiver based on mode.
